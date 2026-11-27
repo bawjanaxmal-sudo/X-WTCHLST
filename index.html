@@ -734,6 +734,7 @@ function openReview(props){
 }
 
 /* ---------- halaman detail ---------- */
+var layers=[];
 var pageItem=null,epTried={},castTried={},simCache={};
 var SYM={watching:"▶",watched:"✓",unwatched:"○",watchlist:"★"};
 function migrate(){
@@ -766,12 +767,14 @@ function openPage(i){
   renderPage();
 }
 function closePage(){
+  layers=[];hideActor();
   pageItem=null;$("page").classList.remove("on");
   try{if(location.hash)history.replaceState(null,"",location.pathname+location.search)}catch(e){}
 }
 window.addEventListener("hashchange",function(){
-  if($("apage").classList.contains("on")&&location.hash!=="#actor")hideActor();
-  if(pageItem&&location.hash!=="#detail"&&location.hash!=="#actor")closePage();
+  var m=/^#l(\d+)$/.exec(location.hash),dep=m?parseInt(m[1],10):0;
+  if(layers.length>dep){layers.length=dep;if(dep)layers[dep-1]();else hideActor()}
+  if(pageItem&&location.hash!=="#detail"&&!m)closePage();
 });
 function openDetail(i){openPage(i)}
 function infoCard(label,value,icon){
@@ -1062,31 +1065,62 @@ function inCollection(x){
   var names=[x.title,x.name,x.original_title,x.original_name].map(norm).filter(Boolean);
   return items.some(function(it){return(it.tmdbId&&it.tmdbId===x.id)||names.indexOf(norm(it.title))>-1});
 }
-function openSimilar(x,back){
-  var kind=x.media_type,s=$("sheet");s.textContent="";
-  var title=x.title||x.name||"",year=((x.release_date||x.first_air_date||"")+"").slice(0,4);
-  s.appendChild(el("h2","",title));
-  var d=el("div","det"),pi=el("div","pimg");
-  if(x.poster_path){var im=document.createElement("img");im.src=IMG+"w342"+x.poster_path;pi.appendChild(im)}else pi.appendChild(el("div","ph",(title[0]||"?").toUpperCase()));
-  d.appendChild(pi);
-  var r=el("div","");r.style.minWidth="0";
-  r.appendChild(el("div","pm",(kind==="tv"?"Series":"Film")+(year?" · "+year:"")+(x.original_language==="ko"?" · 🇰🇷 Korea":(x.original_language?" · "+x.original_language.toUpperCase():""))));
-  if(x.vote_average)r.appendChild(el("div","pm","TMDB ★ "+x.vote_average.toFixed(1)));
-  r.appendChild(el("div","note",x.overview||"Belum ada sinopsis."));
-  d.appendChild(r);s.appendChild(d);
-  var f=el("div","foot"),cx=el("button","pill","Tutup");cx.onclick=closeSheet;
-  var ad=el("button","pill red","+ Watchlist");
-  if(inCollection(x)){ad.disabled=true;ad.textContent="Sudah di koleksi"}
-  ad.onclick=async function(){
-    ad.disabled=true;ad.textContent="Menambahkan…";
-    try{
-      var t=await tmdbDetail(x);
-      items.push({id:uid(),added:Date.now(),title:t.title,type:t.type,status:"watchlist",year:t.year,genre:t.genre,progress:"",synopsis:t.synopsis,note:"",poster:t.poster,tmdbId:t.tmdbId,rating:0,score:0,cast:t.cast||[],watchedEps:[],totalEps:t.totalEps||0,seasons:t.seasons||[],resume:null});
-      save();render();closeSheet();
-    }catch(e){ad.disabled=false;ad.textContent="Gagal, coba lagi"}
-  };
-  if(back){var bk2=el("button","pill","‹ Kembali");bk2.onclick=back;f.appendChild(bk2)}
-  f.appendChild(cx);f.appendChild(ad);s.appendChild(f);openSheet();
+var infoTok=0,infoCache={};
+function openSimilar(x){pushLayer(function(){renderInfo(x)})}
+async function renderInfo(x){
+  var tok=++infoTok,ap=$("apage"),kind=x.media_type,key=kind+x.id;
+  function draw(t){
+    if(tok!==infoTok)return;
+    ap.textContent="";
+    var w=el("div","aw"),bar=el("div","abar"),bk=el("button","","‹ Kembali");bk.onclick=closeLayer;
+    bar.appendChild(bk);w.appendChild(bar);
+    var title=x.title||x.name||"",year=((x.release_date||x.first_air_date||"")+"").slice(0,4);
+    var hero=el("div","hero2"),pi=el("div","pimg big"),pp=t&&t.poster?t.poster.replace("/w342/","/w500/"):(x.poster_path?IMG+"w500"+x.poster_path:"");
+    if(pp){var im=document.createElement("img");im.src=pp;im.alt="";pi.appendChild(im)}else pi.appendChild(el("div","ph",(title[0]||"?").toUpperCase()));
+    hero.appendChild(pi);
+    var side=el("div","side"),epv="—";
+    if(kind==="tv"&&t&&t.totalEps)epv=t.seasons.length>1?t.seasons.length+" season · "+t.totalEps+" ep":String(t.totalEps);
+    side.appendChild(infoCard("Episode",epv,"▤"));
+    side.appendChild(infoCard("Genre",t?(t.genre||"—"):"…","◆"));
+    side.appendChild(infoCard("Nilai TMDB",x.vote_average?"★ "+x.vote_average.toFixed(1):"—","★"));
+    hero.appendChild(side);w.appendChild(hero);
+    w.appendChild(el("div","dt",title));
+    w.appendChild(el("div","ds",(kind==="tv"?"Series":"Film")+(year?" · "+year:"")+(x.original_language==="ko"?" · 🇰🇷 Korea":"")));
+    var br=el("div","brow"),ad=el("button","pill red","+ Watchlist");
+    if(inCollection(x)){ad.disabled=true;ad.textContent="✓ Sudah di koleksi"}
+    ad.onclick=async function(){
+      ad.disabled=true;ad.textContent="Menambahkan…";
+      try{
+        var d=t||await tmdbDetail(x);
+        items.push({id:uid(),added:Date.now(),title:d.title,type:d.type,status:"watchlist",year:d.year,genre:d.genre,progress:"",synopsis:d.synopsis,note:"",poster:d.poster,tmdbId:d.tmdbId,rating:0,score:0,cast:d.cast||[],watchedEps:[],totalEps:d.totalEps||0,seasons:d.seasons||[],resume:null});
+        save();render();ad.textContent="✓ Sudah di koleksi";
+      }catch(e){ad.disabled=false;ad.textContent="Gagal, coba lagi"}
+    };
+    br.appendChild(ad);w.appendChild(br);
+    var sy=dcard("Sinopsis","≡"),syn=t?t.synopsis:x.overview;
+    sy.appendChild(el("div","db"+(syn?"":" mute"),syn||(t?"Belum ada sinopsis.":"Memuat…")));
+    w.appendChild(sy);
+    var cc=dcard("Pemeran utama","☺");
+    if(!t)cc.appendChild(el("div","db mute","Memuat pemeran…"));
+    else if(t.cast&&t.cast.length){
+      var row=el("div","cast");
+      t.cast.forEach(function(c){
+        var m=el("div","cm"),pm=el("div","pimg");
+        if(c.photo){var im2=document.createElement("img");im2.src=c.photo;im2.alt="";pm.appendChild(im2)}else pm.appendChild(el("div","ph2",(c.name[0]||"?").toUpperCase()));
+        m.appendChild(pm);m.appendChild(el("div","cn",c.name));if(c.role)m.appendChild(el("div","cr",c.role));
+        m.onclick=function(){openActor(null,c)};row.appendChild(m);
+      });
+      cc.appendChild(row);
+    }else cc.appendChild(el("div","db mute","Data pemeran belum tersedia."));
+    w.appendChild(cc);
+    ap.appendChild(w);
+  }
+  var cached=infoCache[key];
+  draw(cached||null);
+  ap.classList.add("on");if(!cached)ap.scrollTop=0;
+  if(cached)return;
+  try{var t=await tmdbDetail(x);infoCache[key]=t;draw(t)}
+  catch(e){if(tok===infoTok){var h=el("div","hint","Gagal memuat detail. Periksa koneksi.");var aw=ap.querySelector(".aw");if(aw)aw.appendChild(h)}}
 }
 var actorCache={},actorKo=true;
 async function personCredits(c){
@@ -1117,22 +1151,26 @@ async function personCredits(c){
   actorCache[c.pid]=out;return out;
 }
 function hideActor(){$("apage").classList.remove("on")}
-function closeActor(){if(location.hash==="#actor")history.back();else hideActor()}
+function closeLayer(){if(/^#l\d+$/.test(location.hash))history.back();else{layers=[];hideActor()}}
+function pushLayer(fn){
+  closeSheet();layers.push(fn);
+  try{location.hash="l"+layers.length}catch(e){}
+  fn();
+}
 var actorTok=0;
-async function openActor(i,c){
+function openActor(i,c){pushLayer(function(){renderActor(i,c)})}
+async function renderActor(i,c){
   var tok=++actorTok,ap=$("apage");ap.textContent="";
-  closeSheet();
   var w=el("div","aw"),bar=el("div","abar");
-  var bk=el("button","","‹ Kembali");bk.onclick=closeActor;
+  var bk=el("button","","‹ Kembali");bk.onclick=closeLayer;
   var ed=el("button","","✎ Edit");ed.onclick=function(){openCast(i,c)};
-  bar.appendChild(bk);bar.appendChild(el("div","sp"));bar.appendChild(ed);w.appendChild(bar);
+  bar.appendChild(bk);bar.appendChild(el("div","sp"));if(i)bar.appendChild(ed);w.appendChild(bar);
   var ph=el("div","aph");
   if(c.photo){var im=document.createElement("img");im.src=/image\.tmdb\.org\/t\/p\/w\d+\//.test(c.photo)?c.photo.replace(/\/t\/p\/w\d+\//,"/t/p/w342/"):c.photo;ph.appendChild(im)}else ph.appendChild(el("span","",(c.name[0]||"?").toUpperCase()));
   w.appendChild(ph);w.appendChild(el("div","anm",c.name));
   var cr=el("div","acr",c.role?c.role:"");w.appendChild(cr);
   var box=el("div","");w.appendChild(box);ap.appendChild(w);
   ap.classList.add("on");ap.scrollTop=0;
-  try{if(location.hash!=="#actor")location.hash="actor"}catch(e){}
   if(!getToken()){box.appendChild(el("div","hint","Isi token TMDB di ⚙ untuk melihat karya pemeran ini."));return}
   box.appendChild(el("div","hint","Memuat karya…"));
   var list;
@@ -1147,7 +1185,7 @@ async function openActor(i,c){
     if(x.vote_average)pi.appendChild(el("div","vr","★ "+x.vote_average.toFixed(1)));
     if(inCollection(x))pi.appendChild(el("div","ck","✓"));
     d.appendChild(pi);d.appendChild(el("div","nm",nm));
-    d.onclick=function(){openSimilar(x,null)};
+    d.onclick=function(){openSimilar(x)};
     return d;
   }
   function draw(){
